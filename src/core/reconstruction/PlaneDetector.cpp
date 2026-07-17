@@ -251,6 +251,12 @@ namespace roofer {
 
       void detect(const PointCollection& points,
                   const PlaneDetectorConfig cfg) override {
+        if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+          std::cerr << "ROOFER_DIAGNOSTIC use_ransac_entry_byte="
+                    << static_cast<unsigned int>(
+                           std::bit_cast<unsigned char>(cfg.use_ransac))
+                    << std::endl;
+        }
         // convert to cgal points with attributes
         PNL_vector pnl_points;
         for (auto& p : points) {
@@ -293,7 +299,9 @@ namespace roofer {
         std::vector<Plane> planes;
 
         if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
-          std::cerr << "ROOFER_DIAGNOSTIC use_ransac=" << cfg.use_ransac
+          std::cerr << "ROOFER_DIAGNOSTIC use_ransac_post_pca_byte="
+                    << static_cast<unsigned int>(
+                           std::bit_cast<unsigned char>(cfg.use_ransac))
                     << std::endl;
         }
 
