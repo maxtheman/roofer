@@ -255,6 +255,10 @@ namespace roofer {
           std::cerr << "ROOFER_DIAGNOSTIC use_ransac_entry_byte="
                     << static_cast<unsigned int>(
                            std::bit_cast<unsigned char>(cfg.use_ransac))
+                    << " sizeof=" << sizeof(cfg)
+                    << " alignof=" << alignof(decltype(cfg))
+                    << " use_ransac_offset="
+                    << offsetof(PlaneDetectorConfig, use_ransac)
                     << std::endl;
         }
         // convert to cgal points with attributes

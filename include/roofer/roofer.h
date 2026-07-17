@@ -38,7 +38,9 @@
 
 #include "CGAL/Polygon_with_holes_2.h"
 
+#include <bit>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
@@ -258,11 +260,37 @@ namespace roofer {
       auto PlaneDetector = roofer::reconstruction::createPlaneDetector();
       auto PlaneDetectorCfg =
           roofer::reconstruction::PlaneDetectorConfig();
+      if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+        std::cerr << "ROOFER_DIAGNOSTIC caller_plane_cfg stage=constructed"
+                  << " use_ransac_byte="
+                  << static_cast<unsigned int>(
+                         std::bit_cast<unsigned char>(
+                             PlaneDetectorCfg.use_ransac))
+                  << " sizeof=" << sizeof(PlaneDetectorCfg)
+                  << " alignof=" << alignof(decltype(PlaneDetectorCfg))
+                  << " use_ransac_offset="
+                  << offsetof(roofer::reconstruction::PlaneDetectorConfig,
+                              use_ransac)
+                  << std::endl;
+      }
       PlaneDetectorCfg.metrics_plane_k = cfg.plane_detect_k;
       PlaneDetectorCfg.metrics_plane_min_points = cfg.plane_detect_min_points;
       PlaneDetectorCfg.metrics_plane_epsilon = cfg.plane_detect_epsilon;
       PlaneDetectorCfg.metrics_plane_normal_threshold =
           cfg.plane_detect_normal_angle;
+      if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+        std::cerr << "ROOFER_DIAGNOSTIC caller_plane_cfg stage=before_detect"
+                  << " use_ransac_byte="
+                  << static_cast<unsigned int>(
+                         std::bit_cast<unsigned char>(
+                             PlaneDetectorCfg.use_ransac))
+                  << " sizeof=" << sizeof(PlaneDetectorCfg)
+                  << " alignof=" << alignof(decltype(PlaneDetectorCfg))
+                  << " use_ransac_offset="
+                  << offsetof(roofer::reconstruction::PlaneDetectorConfig,
+                              use_ransac)
+                  << std::endl;
+      }
       PlaneDetector->detect(points_roof, PlaneDetectorCfg);
       trace.mark("plane_detector_roof", "planes",
                  PlaneDetector->pts_per_roofplane.size(), "points",
