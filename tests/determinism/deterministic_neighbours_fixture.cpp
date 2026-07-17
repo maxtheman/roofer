@@ -1,9 +1,11 @@
 #include <roofer/reconstruction/RegionGrower_DS_CGAL.hpp>
+#include <roofer/reconstruction/PlaneDetectorBase.hpp>
 
 #include <algorithm>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -54,6 +56,18 @@ namespace {
       }
     }
     return graph;
+  }
+
+  using TaggedPoint = std::pair<arr3f, arr3f>;
+
+  std::vector<TaggedPoint> plane_seed_rows(PointCollection& points,
+                                           roofer::vec3f& normals) {
+    roofer::planedect::PlaneDS detector(points, normals, 3);
+    std::vector<TaggedPoint> ordered;
+    for (const auto index : detector.get_seeds()) {
+      ordered.emplace_back(points[index], normals[index]);
+    }
+    return ordered;
   }
 }  // namespace
 
@@ -107,6 +121,27 @@ int main() {
       legacy_neighbours(unique_distances, 2)) {
     std::cerr << "non-tie neighbourhood changed from the baseline\n";
     return 1;
+  }
+  PointCollection permuted = make_points(
+      {{0.0F, 1.0F, 0.0F},  {2.0F, 0.0F, 0.0F},
+       {1.0F, 0.0F, 0.0F},  {0.0F, 0.0F, 0.0F},
+       {-2.0F, 0.0F, 0.0F}, {0.0F, -1.0F, 0.0F},
+       {-1.0F, 0.0F, 0.0F}});
+  roofer::vec3f normals(points.size(), {0.0F, 0.0F, 1.0F});
+  roofer::vec3f permuted_normals(permuted.size(), {0.0F, 0.0F, 1.0F});
+  if (plane_seed_rows(points, normals) !=
+      plane_seed_rows(permuted, permuted_normals)) {
+    std::cerr << "equal-quality seed ordering was not geometry keyed\n";
+    return 1;
+  }
+
+  roofer::vec3f nonfinite_normals = normals;
+  nonfinite_normals[0][0] = std::numeric_limits<float>::infinity();
+  try {
+    static_cast<void>(plane_seed_rows(points, nonfinite_normals));
+    std::cerr << "nonfinite normals were accepted\n";
+    return 1;
+  } catch (const std::invalid_argument&) {
   }
   return 0;
 }

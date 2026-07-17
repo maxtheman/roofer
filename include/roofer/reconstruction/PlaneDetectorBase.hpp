@@ -25,12 +25,15 @@
 #include <CGAL/Plane_3.h>
 #include <CGAL/linear_least_squares_fitting_3.h>
 
+#include <algorithm>
+#include <cmath>
 #include <deque>
-#include <queue>
 #include <roofer/common/datastructures.hpp>
 #include <roofer/reconstruction/RegionGrower.hpp>
 #include <roofer/reconstruction/RegionGrower_DS_CGAL.hpp>
 #include <roofer/reconstruction/cgal_shared_definitions.hpp>
+#include <stdexcept>
+#include <tuple>
 
 namespace roofer {
 
@@ -57,29 +60,48 @@ namespace roofer {
         return quality;
       }
 
-      virtual std::deque<size_t> get_seeds() override {
-        // seed generation
-        typedef std::pair<size_t, double> index_dist_pair;
-        auto cmp = [](index_dist_pair left, index_dist_pair right) {
-          return left.second < right.second;
-        };
-        std::priority_queue<index_dist_pair, std::vector<index_dist_pair>,
-                            decltype(cmp)>
-            pq(cmp);
+      inline auto seed_geometry_key(size_t index) const {
+        const auto& point = points[index];
+        const auto& normal = normals[index];
+        return std::tuple(point[0], point[1], point[2], normal[0], normal[1],
+                          normal[2]);
+      }
 
-        size_t i = 0;
-        Plane plane;
-        for (size_t pi = 0; pi < size; ++pi) {
-          auto neighbours = get_neighbours(pi);
-          auto quality = fit_plane(neighbours, plane);
-          pq.push(index_dist_pair(i++, quality));
+      virtual std::deque<size_t> get_seeds() override {
+        if (normals.size() != size) {
+          throw std::invalid_argument(
+              "plane seed ordering requires one normal per point");
         }
+        for (const auto& normal : normals) {
+          if (!std::isfinite(normal[0]) || !std::isfinite(normal[1]) ||
+              !std::isfinite(normal[2])) {
+            throw std::invalid_argument(
+                "plane seed ordering requires finite normals");
+          }
+        }
+        struct Seed {
+          size_t index;
+          double quality;
+        };
+
+        std::vector<Seed> seeds;
+        seeds.reserve(size);
+        Plane plane;
+        for (size_t index = 0; index < size; ++index) {
+          auto neighbours = get_neighbours(index);
+          auto quality = fit_plane(neighbours, plane);
+          seeds.push_back({index, quality});
+        }
+        std::sort(seeds.begin(), seeds.end(), [&](const auto& lhs,
+                                                  const auto& rhs) {
+          if (std::isnan(lhs.quality) != std::isnan(rhs.quality))
+            return !std::isnan(lhs.quality);
+          if (lhs.quality != rhs.quality) return lhs.quality > rhs.quality;
+          return seed_geometry_key(lhs.index) < seed_geometry_key(rhs.index);
+        });
 
         std::deque<size_t> seed_order;
-        while (pq.size() > 0) {
-          seed_order.push_back(pq.top().first);
-          pq.pop();
-        }
+        for (const auto& seed : seeds) seed_order.push_back(seed.index);
         return seed_order;
       }
     };
