@@ -23,8 +23,12 @@ namespace roofer::reconstruction {
 
   inline EPECK::FT materialize_exact_coordinate(const EPECK::FT& coordinate) {
     // EPECK::FT is a Lazy_exact_nt. Preserve the exact rational value while
-    // replacing its construction DAG and cached interval with an exact leaf.
-    return EPECK::FT(CGAL::exact(coordinate));
+    // replacing its construction DAG and cached interval with a canonical
+    // exact leaf. Equal GMP rationals can otherwise retain representation-
+    // distinct numerator/denominator pairs (for example 1 and 2/2).
+    auto exact_coordinate = CGAL::exact(coordinate);
+    exact_coordinate.canonicalize();
+    return EPECK::FT(std::move(exact_coordinate));
   }
 
   inline EPECK::Point_2 materialize_exact_point(

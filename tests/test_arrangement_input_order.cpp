@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <roofer/reconstruction/ArrangementBuilder.hpp>
@@ -14,10 +16,21 @@ namespace {
   using Segment = roofer::EPECK::Segment_2;
   using Point = roofer::EPECK::Point_2;
   using FT = roofer::EPECK::FT;
+  using ExactCoordinate = std::remove_cvref_t<
+      decltype(CGAL::exact(std::declval<const FT&>()))>;
   using SerializedSegments =
       std::vector<roofer::diagnostics::ExactSegmentKey>;
 
-  enum class ConstructionHistory { direct, thirds, sevenths, cancellation };
+  static_assert(std::is_same_v<ExactCoordinate, mpq_class>,
+                "Pinned Roofer builds require the GMPXX mpq_class backend");
+
+  enum class ConstructionHistory {
+    direct,
+    thirds,
+    sevenths,
+    cancellation,
+    noncanonical_exact
+  };
 
   struct Topology {
     std::size_t vertices;
@@ -56,6 +69,14 @@ namespace {
         // exactly `value`, but starts with a wider lazy interval than FT(value).
         const FT large_exact_integer(9007199254740992.0);
         return (large_exact_integer + FT(value)) - large_exact_integer;
+      }
+      case ConstructionHistory::noncanonical_exact: {
+        auto exact_value = CGAL::exact(FT(value));
+        mpz_mul_ui(mpq_numref(exact_value.get_mpq_t()),
+                   mpq_numref(exact_value.get_mpq_t()), 2);
+        mpz_mul_ui(mpq_denref(exact_value.get_mpq_t()),
+                   mpq_denref(exact_value.get_mpq_t()), 2);
+        return FT(std::move(exact_value));
       }
     }
     return FT(value);
@@ -154,8 +175,10 @@ int main() {
   const auto sevenths = history_segments(ConstructionHistory::sevenths);
   const auto cancellation =
       history_segments(ConstructionHistory::cancellation);
+  const auto noncanonical =
+      history_segments(ConstructionHistory::noncanonical_exact);
   std::vector<std::vector<Segment>> history_variants{
-      base, thirds, sevenths, cancellation};
+      base, thirds, sevenths, cancellation, noncanonical};
   history_variants.emplace_back(thirds.rbegin(), thirds.rend());
   history_variants.push_back(sevenths);
   std::rotate(history_variants.back().begin(),
@@ -163,7 +186,7 @@ int main() {
               history_variants.back().end());
   history_variants.push_back(
       {base[0], thirds[1], sevenths[2], thirds[3], base[4],
-       cancellation[5], base[6]});
+       noncanonical[5], cancellation[6]});
   history_variants.push_back(thirds);
   for (auto& item : history_variants.back()) item = reversed(item);
 
@@ -173,6 +196,8 @@ int main() {
       coordinate(11, ConstructionHistory::sevenths);
   const auto cancellation_coordinate =
       coordinate(11, ConstructionHistory::cancellation);
+  const auto noncanonical_coordinate =
+      coordinate(11, ConstructionHistory::noncanonical_exact);
   const auto direct_interval = direct_coordinate.interval();
   const auto cancellation_interval = cancellation_coordinate.interval();
   const bool distinct_approximation_intervals =
@@ -182,6 +207,17 @@ int main() {
       roofer::reconstruction::materialize_exact_coordinate(
           cancellation_coordinate);
   const auto materialized_interval = materialized_coordinate.interval();
+  const auto materialized_noncanonical_coordinate =
+      roofer::reconstruction::materialize_exact_coordinate(
+          noncanonical_coordinate);
+  const bool noncanonical_exact_fixture =
+      noncanonical_coordinate == direct_coordinate &&
+      roofer::diagnostics::exact_text(noncanonical_coordinate) !=
+          roofer::diagnostics::exact_text(direct_coordinate);
+  const bool canonical_exact_output =
+      materialized_noncanonical_coordinate == direct_coordinate &&
+      roofer::diagnostics::exact_text(materialized_noncanonical_coordinate) ==
+          roofer::diagnostics::exact_text(direct_coordinate);
   const bool exact_materialization =
       materialized_coordinate == direct_coordinate &&
       materialized_interval.inf() == direct_interval.inf() &&
@@ -190,9 +226,11 @@ int main() {
       !direct_coordinate.identical(thirds_coordinate) &&
       !direct_coordinate.identical(sevenths_coordinate) &&
       !direct_coordinate.identical(cancellation_coordinate) &&
+      !direct_coordinate.identical(noncanonical_coordinate) &&
       direct_coordinate == thirds_coordinate &&
       direct_coordinate == sevenths_coordinate &&
-      direct_coordinate == cancellation_coordinate;
+      direct_coordinate == cancellation_coordinate &&
+      direct_coordinate == noncanonical_coordinate;
 
   const auto expected_input =
       roofer::reconstruction::canonicalize_arrangement_input(base);
@@ -241,11 +279,13 @@ int main() {
       permutation_invariance && endpoint_normalization &&
       lexicographic_order && duplicate_multiplicity && input_nonmutation &&
       distinct_construction_histories && distinct_approximation_intervals &&
-      exact_materialization &&
+      exact_materialization && noncanonical_exact_fixture &&
+      canonical_exact_output &&
       construction_history_serialization &&
       construction_history_topology && nontrivial_topology;
   std::cout << std::boolalpha
             << "{\"schema_version\":\"roofer-arrangement-input-fixture.v1\","
+            << "\"exact_backend\":\"gmpxx_mpq_class\","
             << "\"passed\":" << passed
             << ",\"checks\":{\"permutation_invariance\":"
             << permutation_invariance << ",\"endpoint_normalization\":"
@@ -259,6 +299,10 @@ int main() {
             << distinct_approximation_intervals
             << ",\"exact_materialization\":"
             << exact_materialization
+            << ",\"noncanonical_exact_fixture\":"
+            << noncanonical_exact_fixture
+            << ",\"canonical_exact_output\":"
+            << canonical_exact_output
             << ",\"construction_history_serialization\":"
             << construction_history_serialization
             << ",\"construction_history_topology\":"
