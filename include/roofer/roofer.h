@@ -27,6 +27,7 @@
 #include <roofer/reconstruction/ArrangementExtruder.hpp>
 #include <roofer/reconstruction/ArrangementOptimiser.hpp>
 #include <roofer/reconstruction/ArrangementSnapper.hpp>
+#include <roofer/reconstruction/DiagnosticHashes.hpp>
 #include <roofer/reconstruction/ElevationProvider.hpp>
 #include <roofer/reconstruction/LineDetector.hpp>
 #include <roofer/reconstruction/LineRegulariser.hpp>
@@ -371,6 +372,55 @@ namespace roofer {
       trace.mark("arrangement_builder", "vertices",
                  arrangement.number_of_vertices(), "faces",
                  arrangement.number_of_faces());
+      if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+        // Defer every content hash until the arrangement is built. Hashing and
+        // canonical sorting allocate memory; running them between native stages
+        // would perturb the allocator and confound pointer-order diagnostics.
+        const auto line_detector_hashes =
+            diagnostics::hash_segments(LineDetector->edge_segments);
+        const auto plane_intersector_hashes =
+            diagnostics::hash_segments(PlaneIntersector->segments);
+        const auto line_regulariser_hashes = diagnostics::hash_exact_segments(
+            LineRegulariser->exact_regularised_edges);
+        const auto arrangement_hashes =
+            diagnostics::hash_arrangement(arrangement);
+        std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"line_detector\","
+                  << "\"segments\":{\"count\":"
+                  << LineDetector->edge_segments.size()
+                  << ",\"ordered_fnv64\":" << line_detector_hashes.ordered
+                  << ",\"canonical_fnv64\":"
+                  << line_detector_hashes.canonical << "}}" << std::endl;
+        std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"plane_intersector\","
+                  << "\"segments\":{\"count\":"
+                  << PlaneIntersector->segments.size()
+                  << ",\"ordered_fnv64\":" << plane_intersector_hashes.ordered
+                  << ",\"canonical_fnv64\":"
+                  << plane_intersector_hashes.canonical << "}}" << std::endl;
+        std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"line_regulariser\","
+                  << "\"segments\":{\"count\":"
+                  << LineRegulariser->exact_regularised_edges.size()
+                  << ",\"ordered_fnv64\":" << line_regulariser_hashes.ordered
+                  << ",\"canonical_fnv64\":"
+                  << line_regulariser_hashes.canonical << "}}" << std::endl;
+        std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"arrangement_builder\","
+                  << "\"vertices\":{\"count\":"
+                  << arrangement.number_of_vertices()
+                  << ",\"ordered_fnv64\":"
+                  << arrangement_hashes.vertices.ordered
+                  << ",\"canonical_fnv64\":"
+                  << arrangement_hashes.vertices.canonical
+                  << "},\"edges\":{\"count\":"
+                  << arrangement.number_of_edges()
+                  << ",\"ordered_fnv64\":" << arrangement_hashes.edges.ordered
+                  << ",\"canonical_fnv64\":"
+                  << arrangement_hashes.edges.canonical
+                  << "},\"faces\":{\"count\":"
+                  << arrangement.number_of_faces()
+                  << ",\"ordered_fnv64\":" << arrangement_hashes.faces.ordered
+                  << ",\"canonical_fnv64\":"
+                  << arrangement_hashes.faces.canonical
+                  << "}}" << std::endl;
+      }
 
       auto ArrangementOptimiser =
           roofer::reconstruction::createArrangementOptimiser();
