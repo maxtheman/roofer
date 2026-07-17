@@ -68,27 +68,18 @@ namespace roofer {
   typedef std::vector<PNL> PNL_vector;
 
   struct AdjacencyFinder {
-    typedef CGAL::Search_traits_3<EPICK> Traits_base;
-    typedef CGAL::Search_traits_adapter<PNL, Point_map, Traits_base> TreeTraits;
-    typedef CGAL::Orthogonal_k_neighbor_search<TreeTraits> Neighbor_search;
-    typedef Neighbor_search::Tree Tree;
-
     std::map<size_t, std::map<size_t, size_t>> adjacencies;
 
-    AdjacencyFinder(PNL_vector& points, size_t N = 15) {
-      Tree tree;
-      tree.insert(points.begin(), points.end());
-
-      for (auto& pi : points) {
-        auto& p = boost::get<0>(pi);
+    AdjacencyFinder(PNL_vector& points,
+                    const PointCollection& point_coordinates, size_t N = 15) {
+      const auto neighbour_graph =
+          regiongrower::deterministic_neighbours(point_coordinates, N);
+      for (size_t point_index = 0; point_index < points.size(); ++point_index) {
+        auto& pi = points[point_index];
         auto& l = boost::get<2>(pi);
         if (l == 0) continue;  // skip unsegmented points
-        // std::cout << "pid:" << l << std::endl;
-        Neighbor_search search(tree, p, N + 1);
-        // skip the first point since it is identical to the query point
-        for (auto nb = search.begin() + 1; nb < search.end(); ++nb) {
-          // auto& p = boost::get<0>(pi);
-          auto l_nb = boost::get<2>(nb->first);
+        for (const auto neighbour_index : neighbour_graph[point_index]) {
+          auto l_nb = boost::get<2>(points[neighbour_index]);
           if (l_nb == 0 || l_nb == l) continue;  // skip unsegmented neighbours
           // std::cout << "dist:" << nb->second << std::endl;
           // std::cout << "p_x:" << boost::get<2>(nb->first) << std::endl;
@@ -535,7 +526,7 @@ namespace roofer {
 
         // END Regularize detected planes.
 
-        AdjacencyFinder adj_finder(pnl_points, cfg.metrics_plane_k);
+        AdjacencyFinder adj_finder(pnl_points, points, cfg.metrics_plane_k);
         plane_adjacencies = adj_finder.adjacencies;
         if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
           std::cerr << "ROOFER_DIAGNOSTIC plane_labels_fnv64="

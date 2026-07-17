@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -32,6 +33,28 @@ namespace {
     std::sort(selected.begin(), selected.end());
     return selected;
   }
+
+  roofer::regiongrower::NeighbourGraph legacy_neighbours(
+      const PointCollection& points, size_t requested_count) {
+    using namespace roofer::regiongrower;
+    std::vector<PointIndex> indexed_points;
+    for (size_t index = 0; index < points.size(); ++index) {
+      const auto& point = points[index];
+      indexed_points.emplace_back(
+          roofer::Point(point[0], point[1], point[2]), index);
+    }
+    SearchTree tree;
+    tree.insert(indexed_points.begin(), indexed_points.end());
+    NeighbourGraph graph(points.size());
+    for (const auto& query : indexed_points) {
+      NeighbourSearch search(tree, query.first, requested_count + 1);
+      for (auto neighbour = search.begin() + 1; neighbour != search.end();
+           ++neighbour) {
+        graph[query.second].push_back(neighbour->first.second);
+      }
+    }
+    return graph;
+  }
 }  // namespace
 
 int main() {
@@ -60,10 +83,29 @@ int main() {
 
   PointCollection duplicates = make_points(
       {{0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}});
-  const auto duplicate_graph = neighbour_graph(duplicates, 1);
-  if (duplicate_graph[0] != std::vector<size_t>{1} ||
-      duplicate_graph[1] != std::vector<size_t>{0}) {
-    std::cerr << "query identity was not removed exactly\n";
+  try {
+    static_cast<void>(neighbour_graph(duplicates, 1));
+    std::cerr << "ambiguous duplicate coordinates were accepted\n";
+    return 1;
+  } catch (const std::invalid_argument&) {
+  }
+
+  PointCollection nonfinite = make_points(
+      {{std::numeric_limits<float>::quiet_NaN(), 1.0F, 0.0F}});
+  try {
+    static_cast<void>(neighbour_graph(nonfinite, 1));
+    std::cerr << "nonfinite coordinates were accepted\n";
+    return 1;
+  } catch (const std::invalid_argument&) {
+  }
+
+  PointCollection unique_distances = make_points(
+      {{0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F},
+       {3.0F, 0.0F, 0.0F}, {7.0F, 0.0F, 0.0F},
+       {15.0F, 0.0F, 0.0F}, {31.0F, 0.0F, 0.0F}});
+  if (roofer::regiongrower::deterministic_neighbours(unique_distances, 2) !=
+      legacy_neighbours(unique_distances, 2)) {
+    std::cerr << "non-tie neighbourhood changed from the baseline\n";
     return 1;
   }
   return 0;
