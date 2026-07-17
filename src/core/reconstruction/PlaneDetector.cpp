@@ -27,8 +27,12 @@
 #include <CGAL/property_map.h>
 
 #include <boost/container_hash/hash_fwd.hpp>
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <roofer/reconstruction/PlaneDetector.hpp>
 #include <roofer/reconstruction/PlaneDetectorBase.hpp>
 #include <utility>
@@ -203,6 +207,37 @@ namespace roofer {
       }
     };
 
+    void fnv_append(std::uint64_t& hash, std::uint64_t value) {
+      for (unsigned int byte = 0; byte < 8; ++byte) {
+        hash ^= (value >> (byte * 8)) & 0xffU;
+        hash *= 1099511628211ULL;
+      }
+    }
+
+    std::uint64_t normal_digest(const PNL_vector& points) {
+      std::uint64_t hash = 1469598103934665603ULL;
+      for (const auto& point : points) {
+        const auto& normal = boost::get<1>(point);
+        fnv_append(hash,
+                   std::bit_cast<std::uint64_t>(CGAL::to_double(normal.x())));
+        fnv_append(hash,
+                   std::bit_cast<std::uint64_t>(CGAL::to_double(normal.y())));
+        fnv_append(hash,
+                   std::bit_cast<std::uint64_t>(CGAL::to_double(normal.z())));
+      }
+      return hash;
+    }
+
+    std::uint64_t neighbour_digest(
+        const regiongrower::CGAL_RegionGrowerDS::vecvecui& neighbours) {
+      std::uint64_t hash = 1469598103934665603ULL;
+      for (const auto& row : neighbours) {
+        fnv_append(hash, row.size());
+        for (const auto index : row) fnv_append(hash, index);
+      }
+      return hash;
+    }
+
     class PlaneDetector : public PlaneDetectorInterface {
      public:
       using PlaneDetectorInterface::PlaneDetectorInterface;
@@ -231,6 +266,10 @@ namespace roofer {
         for (auto& pv : pnl_points) {
           auto& n = boost::get<1>(pv);
           if (n * up < 0) boost::get<1>(pv) = -n;
+        }
+        if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+          std::cerr << "ROOFER_DIAGNOSTIC normals_fnv64="
+                    << normal_digest(pnl_points) << std::endl;
         }
 
         PointCollection points_vec;
@@ -262,6 +301,10 @@ namespace roofer {
           }
           // perform plane detection
           planedect::PlaneDS PDS(points_vec, normals_vec, cfg.metrics_plane_k);
+          if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+            std::cerr << "ROOFER_DIAGNOSTIC neighbours_fnv64="
+                      << neighbour_digest(PDS.neighbours) << std::endl;
+          }
           planedect::DistAndNormalTester DNTester(
               cfg.metrics_plane_epsilon * cfg.metrics_plane_epsilon,
               cfg.metrics_plane_normal_threshold, cfg.n_refit);
