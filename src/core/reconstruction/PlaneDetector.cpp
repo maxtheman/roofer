@@ -238,6 +238,13 @@ namespace roofer {
       return hash;
     }
 
+    std::uint64_t label_digest(const vec1i& labels) {
+      std::uint64_t hash = 1469598103934665603ULL;
+      for (const auto label : labels)
+        fnv_append(hash, static_cast<std::uint64_t>(label));
+      return hash;
+    }
+
     class PlaneDetector : public PlaneDetectorInterface {
      public:
       using PlaneDetectorInterface::PlaneDetectorInterface;
@@ -284,6 +291,11 @@ namespace roofer {
         vec1f roof_elevations;
 
         std::vector<Plane> planes;
+
+        if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+          std::cerr << "ROOFER_DIAGNOSTIC use_ransac=" << cfg.use_ransac
+                    << std::endl;
+        }
 
         if (!cfg.use_ransac) {
           // convert to lists required by the planedetector class
@@ -513,6 +525,12 @@ namespace roofer {
 
         AdjacencyFinder adj_finder(pnl_points, cfg.metrics_plane_k);
         plane_adjacencies = adj_finder.adjacencies;
+        if (std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr) {
+          std::cerr << "ROOFER_DIAGNOSTIC plane_labels_fnv64="
+                    << label_digest(plane_id)
+                    << " adjacency_roots=" << plane_adjacencies.size()
+                    << std::endl;
+        }
 
         // int roof_type=-2; // as built: -2=undefined; -1=no pts; 0=LOD1,
         // 1=LOD1.3, 2=LOD2
