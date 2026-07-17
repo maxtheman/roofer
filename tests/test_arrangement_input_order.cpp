@@ -13,6 +13,11 @@ namespace {
 
   using Segment = roofer::EPECK::Segment_2;
   using Point = roofer::EPECK::Point_2;
+  using FT = roofer::EPECK::FT;
+  using SerializedSegments =
+      std::vector<roofer::diagnostics::ExactSegmentKey>;
+
+  enum class ConstructionHistory { direct, thirds, sevenths, cancellation };
 
   struct Topology {
     std::size_t vertices;
@@ -36,6 +41,52 @@ namespace {
 
   Segment reversed(const Segment& segment) {
     return {segment.target(), segment.source()};
+  }
+
+  FT coordinate(int value, ConstructionHistory history) {
+    switch (history) {
+      case ConstructionHistory::direct:
+        return FT(value);
+      case ConstructionHistory::thirds:
+        return FT(value * 3) / FT(3);
+      case ConstructionHistory::sevenths:
+        return FT(value * 7) / FT(7);
+      case ConstructionHistory::cancellation: {
+        // 2^53 is exactly representable as a double. The expression is still
+        // exactly `value`, but starts with a wider lazy interval than FT(value).
+        const FT large_exact_integer(9007199254740992.0);
+        return (large_exact_integer + FT(value)) - large_exact_integer;
+      }
+    }
+    return FT(value);
+  }
+
+  Point point(int x, int y, ConstructionHistory history) {
+    return {coordinate(x, history), coordinate(y, history)};
+  }
+
+  Segment segment(int x1, int y1, int x2, int y2,
+                  ConstructionHistory history) {
+    return {point(x1, y1, history), point(x2, y2, history)};
+  }
+
+  std::vector<Segment> history_segments(ConstructionHistory history) {
+    const auto horizontal = segment(-1, 5, 11, 5, history);
+    const auto vertical = segment(5, -1, 5, 11, history);
+    const auto diagonal = segment(-1, -1, 11, 11, history);
+    const auto overlap = segment(-2, 5, 12, 5, history);
+    return {horizontal, reversed(vertical), diagonal, horizontal,
+            reversed(horizontal), overlap, reversed(overlap)};
+  }
+
+  SerializedSegments serialize(const std::vector<Segment>& segments) {
+    SerializedSegments result;
+    result.reserve(segments.size());
+    for (const auto& item : segments) {
+      result.push_back({roofer::diagnostics::exact_point_key(item.source()),
+                        roofer::diagnostics::exact_point_key(item.target())});
+    }
+    return result;
   }
 
   bool segment_less(const Segment& lhs, const Segment& rhs) {
@@ -84,14 +135,9 @@ namespace {
 }  // namespace
 
 int main() {
-  const Segment horizontal{Point(-1, 5), Point(11, 5)};
-  const Segment vertical{Point(5, -1), Point(5, 11)};
-  const Segment diagonal{Point(-1, -1), Point(11, 11)};
-  const Segment overlap{Point(-2, 5), Point(12, 5)};
-  const std::vector<Segment> base{
-      horizontal, reversed(vertical), diagonal, horizontal,
-      reversed(horizontal), overlap, reversed(overlap),
-  };
+  const auto base = history_segments(ConstructionHistory::direct);
+  const auto horizontal = base[0];
+  const auto overlap = base[5];
 
   std::vector<std::vector<Segment>> variants;
   variants.push_back(base);
@@ -104,8 +150,55 @@ int main() {
   variants.push_back(base);
   for (auto& segment : variants.back()) segment = reversed(segment);
 
+  const auto thirds = history_segments(ConstructionHistory::thirds);
+  const auto sevenths = history_segments(ConstructionHistory::sevenths);
+  const auto cancellation =
+      history_segments(ConstructionHistory::cancellation);
+  std::vector<std::vector<Segment>> history_variants{
+      base, thirds, sevenths, cancellation};
+  history_variants.emplace_back(thirds.rbegin(), thirds.rend());
+  history_variants.push_back(sevenths);
+  std::rotate(history_variants.back().begin(),
+              history_variants.back().begin() + 4,
+              history_variants.back().end());
+  history_variants.push_back(
+      {base[0], thirds[1], sevenths[2], thirds[3], base[4],
+       cancellation[5], base[6]});
+  history_variants.push_back(thirds);
+  for (auto& item : history_variants.back()) item = reversed(item);
+
+  const auto direct_coordinate = coordinate(11, ConstructionHistory::direct);
+  const auto thirds_coordinate = coordinate(11, ConstructionHistory::thirds);
+  const auto sevenths_coordinate =
+      coordinate(11, ConstructionHistory::sevenths);
+  const auto cancellation_coordinate =
+      coordinate(11, ConstructionHistory::cancellation);
+  const auto direct_interval = direct_coordinate.interval();
+  const auto cancellation_interval = cancellation_coordinate.interval();
+  const bool distinct_approximation_intervals =
+      direct_interval.inf() != cancellation_interval.inf() ||
+      direct_interval.sup() != cancellation_interval.sup();
+  const auto materialized_coordinate =
+      roofer::reconstruction::materialize_exact_coordinate(
+          cancellation_coordinate);
+  const auto materialized_interval = materialized_coordinate.interval();
+  const bool exact_materialization =
+      materialized_coordinate == direct_coordinate &&
+      materialized_interval.inf() == direct_interval.inf() &&
+      materialized_interval.sup() == direct_interval.sup();
+  const bool distinct_construction_histories =
+      !direct_coordinate.identical(thirds_coordinate) &&
+      !direct_coordinate.identical(sevenths_coordinate) &&
+      !direct_coordinate.identical(cancellation_coordinate) &&
+      direct_coordinate == thirds_coordinate &&
+      direct_coordinate == sevenths_coordinate &&
+      direct_coordinate == cancellation_coordinate;
+
   const auto expected_input =
       roofer::reconstruction::canonicalize_arrangement_input(base);
+  const auto expected_serialized = serialize(expected_input);
+  const auto expected_input_hashes =
+      roofer::diagnostics::hash_exact_segments(expected_input);
   const auto expected_topology = build(expected_input);
   bool permutation_invariance = true;
   bool endpoint_normalization = true;
@@ -130,12 +223,27 @@ int main() {
         permutation_invariance && canonical == expected_input &&
         build(canonical) == expected_topology;
   }
+  bool construction_history_serialization = true;
+  bool construction_history_topology = true;
+  for (const auto& variant : history_variants) {
+    const auto canonical =
+        roofer::reconstruction::canonicalize_arrangement_input(variant);
+    construction_history_serialization =
+        construction_history_serialization &&
+        serialize(canonical) == expected_serialized;
+    construction_history_topology =
+        construction_history_topology &&
+        build(canonical) == expected_topology;
+  }
   const bool nontrivial_topology =
       expected_topology.vertices > 4 && expected_topology.faces > 2;
   const bool passed =
       permutation_invariance && endpoint_normalization &&
       lexicographic_order && duplicate_multiplicity && input_nonmutation &&
-      nontrivial_topology;
+      distinct_construction_histories && distinct_approximation_intervals &&
+      exact_materialization &&
+      construction_history_serialization &&
+      construction_history_topology && nontrivial_topology;
   std::cout << std::boolalpha
             << "{\"schema_version\":\"roofer-arrangement-input-fixture.v1\","
             << "\"passed\":" << passed
@@ -144,10 +252,27 @@ int main() {
             << endpoint_normalization << ",\"lexicographic_order\":"
             << lexicographic_order << ",\"duplicate_multiplicity\":"
             << duplicate_multiplicity << ",\"input_nonmutation\":"
-            << input_nonmutation << ",\"nontrivial_topology\":"
+            << input_nonmutation
+            << ",\"distinct_construction_histories\":"
+            << distinct_construction_histories
+            << ",\"distinct_approximation_intervals\":"
+            << distinct_approximation_intervals
+            << ",\"exact_materialization\":"
+            << exact_materialization
+            << ",\"construction_history_serialization\":"
+            << construction_history_serialization
+            << ",\"construction_history_topology\":"
+            << construction_history_topology
+            << ",\"nontrivial_topology\":"
             << nontrivial_topology << "},\"permutations\":"
             << variants.size() << ",\"input_segments\":" << base.size()
+            << ",\"construction_history_variants\":"
+            << history_variants.size()
             << ",\"canonical_segments\":" << expected_input.size()
+            << ",\"ordered_input_fnv64\":"
+            << expected_input_hashes.ordered
+            << ",\"canonical_input_fnv64\":"
+            << expected_input_hashes.canonical
             << ",\"duplicate_counts\":{\"horizontal\":"
             << multiplicity(expected_input, horizontal)
             << ",\"overlap\":" << multiplicity(expected_input, overlap)

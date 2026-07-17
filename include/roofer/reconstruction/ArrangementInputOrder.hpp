@@ -11,21 +11,39 @@
 #pragma once
 
 #include <CGAL/Kernel/global_functions_2.h>
+#include <CGAL/number_utils.h>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include <roofer/reconstruction/cgal_shared_definitions.hpp>
 
 namespace roofer::reconstruction {
 
+  inline EPECK::FT materialize_exact_coordinate(const EPECK::FT& coordinate) {
+    // EPECK::FT is a Lazy_exact_nt. Preserve the exact rational value while
+    // replacing its construction DAG and cached interval with an exact leaf.
+    return EPECK::FT(CGAL::exact(coordinate));
+  }
+
+  inline EPECK::Point_2 materialize_exact_point(
+      const EPECK::Point_2& point) {
+    return EPECK::Point_2(materialize_exact_coordinate(point.x()),
+                          materialize_exact_coordinate(point.y()));
+  }
+
   inline std::vector<EPECK::Segment_2> canonicalize_arrangement_input(
       const std::vector<EPECK::Segment_2>& input_edges) {
-    auto canonical_edges = input_edges;
-    for (auto& edge : canonical_edges) {
-      if (CGAL::compare_xy(edge.target(), edge.source()) == CGAL::SMALLER) {
-        edge = EPECK::Segment_2(edge.target(), edge.source());
+    std::vector<EPECK::Segment_2> canonical_edges;
+    canonical_edges.reserve(input_edges.size());
+    for (const auto& edge : input_edges) {
+      auto source = materialize_exact_point(edge.source());
+      auto target = materialize_exact_point(edge.target());
+      if (CGAL::compare_xy(target, source) == CGAL::SMALLER) {
+        std::swap(source, target);
       }
+      canonical_edges.emplace_back(std::move(source), std::move(target));
     }
     std::sort(canonical_edges.begin(), canonical_edges.end(),
               [](const EPECK::Segment_2& lhs,
