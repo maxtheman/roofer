@@ -15,6 +15,8 @@ option(RF_BUILD_DOC_HELPER "Build documentation generation helper app" OFF)
 option(RF_BUILD_BINDINGS "Build python bindings with pybind" OFF)
 option(BUILD_SHARED_LIBS "Build using shared libraries (may not work)" OFF)
 option(RF_BUILD_TESTING "Enable tests for roofer" OFF)
+option(RF_BUILD_ARRANGEMENT_INPUT_FIXTURE
+       "Build the deterministic ArrangementBuilder input fixture" OFF)
 option(RF_ENABLE_HEAP_TRACING "Enable heap allocation overloads" OFF)
 option(RF_USE_CPM "Use CPM to fetch dependencies" ON)
 
@@ -90,6 +92,18 @@ endif()
 
 set(ROOFER_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/include")
 add_subdirectory(src)
+if(RF_BUILD_ARRANGEMENT_INPUT_FIXTURE)
+  add_executable(
+    arrangement_input_order_fixture
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_arrangement_input_order.cpp")
+  target_link_libraries(arrangement_input_order_fixture PRIVATE roofer-core)
+  add_custom_target(
+    check_arrangement_input_order
+    COMMAND $<TARGET_FILE:arrangement_input_order_fixture>
+    DEPENDS arrangement_input_order_fixture
+    USES_TERMINAL
+    VERBATIM)
+endif()
 if(RF_BUILD_TESTING)
   enable_testing()
   add_subdirectory(tests)

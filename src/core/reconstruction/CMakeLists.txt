@@ -23,6 +23,7 @@ set(LIBRARY_HEADERS
     "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ArrangementBuilder.hpp"
     "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ArrangementDissolver.hpp"
     "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ArrangementExtruder.hpp"
+    "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ArrangementInputOrder.hpp"
     "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ArrangementOptimiser.hpp"
     "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ArrangementSnapper.hpp"
     "${ROOFER_INCLUDE_DIR}/roofer/reconstruction/ElevationProvider.hpp"

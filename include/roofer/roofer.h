@@ -25,6 +25,7 @@
 #include <roofer/reconstruction/ArrangementBuilder.hpp>
 #include <roofer/reconstruction/ArrangementDissolver.hpp>
 #include <roofer/reconstruction/ArrangementExtruder.hpp>
+#include <roofer/reconstruction/ArrangementInputOrder.hpp>
 #include <roofer/reconstruction/ArrangementOptimiser.hpp>
 #include <roofer/reconstruction/ArrangementSnapper.hpp>
 #include <roofer/reconstruction/DiagnosticHashes.hpp>
@@ -367,8 +368,11 @@ namespace roofer {
       Arrangement_2 arrangement;
       auto ArrangementBuilder =
           roofer::reconstruction::createArrangementBuilder();
+      auto arrangement_input =
+          roofer::reconstruction::canonicalize_arrangement_input(
+              LineRegulariser->exact_regularised_edges);
       ArrangementBuilder->compute(arrangement, linear_ring,
-                                  LineRegulariser->exact_regularised_edges);
+                                  arrangement_input);
       trace.mark("arrangement_builder", "vertices",
                  arrangement.number_of_vertices(), "faces",
                  arrangement.number_of_faces());
@@ -382,6 +386,8 @@ namespace roofer {
             diagnostics::hash_segments(PlaneIntersector->segments);
         const auto line_regulariser_hashes = diagnostics::hash_exact_segments(
             LineRegulariser->exact_regularised_edges);
+        const auto arrangement_input_hashes =
+            diagnostics::hash_exact_segments(arrangement_input);
         const auto arrangement_hashes =
             diagnostics::hash_arrangement(arrangement);
         std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"line_detector\","
@@ -399,9 +405,16 @@ namespace roofer {
         std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"line_regulariser\","
                   << "\"segments\":{\"count\":"
                   << LineRegulariser->exact_regularised_edges.size()
-                  << ",\"ordered_fnv64\":" << line_regulariser_hashes.ordered
                   << ",\"canonical_fnv64\":"
                   << line_regulariser_hashes.canonical << "}}" << std::endl;
+        std::cerr << "ROOFER_DIAGNOSTIC stage=line_regulariser_raw"
+                  << " ordered_fnv64=" << line_regulariser_hashes.ordered
+                  << std::endl;
+        std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"arrangement_input\","
+                  << "\"segments\":{\"count\":" << arrangement_input.size()
+                  << ",\"ordered_fnv64\":" << arrangement_input_hashes.ordered
+                  << ",\"canonical_fnv64\":"
+                  << arrangement_input_hashes.canonical << "}}" << std::endl;
         std::cerr << "ROOFER_STAGE_TRACE {\"stage\":\"arrangement_builder\","
                   << "\"vertices\":{\"count\":"
                   << arrangement.number_of_vertices()
