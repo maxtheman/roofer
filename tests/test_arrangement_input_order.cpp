@@ -21,8 +21,41 @@ namespace {
   using SerializedSegments =
       std::vector<roofer::diagnostics::ExactSegmentKey>;
 
-  static_assert(std::is_same_v<ExactCoordinate, mpq_class>,
-                "Pinned Roofer builds require the GMPXX mpq_class backend");
+  template <typename Value>
+  concept GmpxxBackend = requires(Value& value) {
+    value.canonicalize();
+    value.get_mpq_t();
+  };
+
+  template <typename Value>
+  concept BoostGmpBackend = requires(Value& value) {
+    value.backend().data();
+  };
+  constexpr bool gmpxx_backend = GmpxxBackend<ExactCoordinate>;
+  constexpr bool boost_gmp_backend = BoostGmpBackend<ExactCoordinate>;
+  static_assert(gmpxx_backend || boost_gmp_backend,
+                "Pinned Roofer builds require a supported GMP backend");
+
+  constexpr const char* exact_backend_name() {
+    if constexpr (gmpxx_backend) return "gmpxx_mpq_class";
+    if constexpr (boost_gmp_backend) {
+      return "boost_multiprecision_gmp_rational";
+    }
+    return "unsupported";
+  }
+
+  template <typename ExactRational>
+  void make_noncanonical(ExactRational& value) {
+    if constexpr (requires { value.get_mpq_t(); }) {
+      auto raw = value.get_mpq_t();
+      mpz_mul_ui(mpq_numref(raw), mpq_numref(raw), 2);
+      mpz_mul_ui(mpq_denref(raw), mpq_denref(raw), 2);
+    } else if constexpr (requires { value.backend().data(); }) {
+      auto& raw = value.backend().data();
+      mpz_mul_ui(mpq_numref(raw), mpq_numref(raw), 2);
+      mpz_mul_ui(mpq_denref(raw), mpq_denref(raw), 2);
+    }
+  }
 
   enum class ConstructionHistory {
     direct,
@@ -72,10 +105,7 @@ namespace {
       }
       case ConstructionHistory::noncanonical_exact: {
         auto exact_value = CGAL::exact(FT(value));
-        mpz_mul_ui(mpq_numref(exact_value.get_mpq_t()),
-                   mpq_numref(exact_value.get_mpq_t()), 2);
-        mpz_mul_ui(mpq_denref(exact_value.get_mpq_t()),
-                   mpq_denref(exact_value.get_mpq_t()), 2);
+        make_noncanonical(exact_value);
         return FT(std::move(exact_value));
       }
     }
@@ -285,7 +315,7 @@ int main() {
       construction_history_topology && nontrivial_topology;
   std::cout << std::boolalpha
             << "{\"schema_version\":\"roofer-arrangement-input-fixture.v1\","
-            << "\"exact_backend\":\"gmpxx_mpq_class\","
+            << "\"exact_backend\":\"" << exact_backend_name() << "\","
             << "\"passed\":" << passed
             << ",\"checks\":{\"permutation_invariance\":"
             << permutation_invariance << ",\"endpoint_normalization\":"

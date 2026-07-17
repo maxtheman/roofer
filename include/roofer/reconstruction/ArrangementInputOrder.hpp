@@ -21,13 +21,28 @@
 
 namespace roofer::reconstruction {
 
+  template <typename>
+  inline constexpr bool unsupported_exact_rational_v = false;
+
+  template <typename ExactRational>
+  inline void canonicalize_exact_rational(ExactRational& value) {
+    if constexpr (requires { value.canonicalize(); }) {
+      value.canonicalize();
+    } else if constexpr (requires { value.backend().data(); }) {
+      mpq_canonicalize(value.backend().data());
+    } else {
+      static_assert(unsupported_exact_rational_v<ExactRational>,
+                    "Unsupported EPECK exact-rational backend");
+    }
+  }
+
   inline EPECK::FT materialize_exact_coordinate(const EPECK::FT& coordinate) {
     // EPECK::FT is a Lazy_exact_nt. Preserve the exact rational value while
     // replacing its construction DAG and cached interval with a canonical
     // exact leaf. Equal GMP rationals can otherwise retain representation-
     // distinct numerator/denominator pairs (for example 1 and 2/2).
     auto exact_coordinate = CGAL::exact(coordinate);
-    exact_coordinate.canonicalize();
+    canonicalize_exact_rational(exact_coordinate);
     return EPECK::FT(std::move(exact_coordinate));
   }
 
