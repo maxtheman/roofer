@@ -15,6 +15,8 @@ option(RF_BUILD_DOC_HELPER "Build documentation generation helper app" OFF)
 option(RF_BUILD_BINDINGS "Build python bindings with pybind" OFF)
 option(BUILD_SHARED_LIBS "Build using shared libraries (may not work)" OFF)
 option(RF_BUILD_TESTING "Enable tests for roofer" OFF)
+option(RF_BUILD_DETERMINISM_FIXTURE
+       "Build standalone determinism regression fixture" OFF)
 option(RF_ENABLE_HEAP_TRACING "Enable heap allocation overloads" OFF)
 option(RF_USE_CPM "Use CPM to fetch dependencies" ON)
 
@@ -93,6 +95,10 @@ add_subdirectory(src)
 if(RF_BUILD_TESTING)
   enable_testing()
   add_subdirectory(tests)
+endif()
+if(RF_BUILD_DETERMINISM_FIXTURE)
+  enable_testing()
+  add_subdirectory(tests/determinism)
 endif()
 
 # Python binding
