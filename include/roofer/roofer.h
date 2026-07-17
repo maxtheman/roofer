@@ -90,7 +90,7 @@ namespace roofer {
     /**
      * @brief Minimum number of points required for detecting a plane.
      */
-    int plane_detect_min_points = 15;
+    int plane_detect_min_points = 20;
 
     /**
      * @brief # Maximum distance from candidate points to plane during
@@ -98,7 +98,7 @@ namespace roofer {
      * oversegmentation in plane detection, lower values give more planes that
      * are closer to the point cloud. Unit: meters.
      */
-    float plane_detect_epsilon = 0.300000;
+    float plane_detect_epsilon = 0.200000;
 
     /**
      * @brief Maximum allowed angle between points inside the same
@@ -142,9 +142,9 @@ namespace roofer {
     // lod1_extrude_to_max=false
 
     bool is_valid() {
-      return (complexity_factor >= 0 && complexity_factor <= 1.0) &&
-                 lod == 12 ||
-             lod == 13 || lod == 22 && lod13_step_height > 0;
+      return complexity_factor >= 0 && complexity_factor <= 1.0 &&
+             (lod == 12 || lod == 13 || lod == 22) &&
+             (lod != 13 || lod13_step_height > 0);
     }
   };
 
@@ -213,7 +213,14 @@ namespace roofer {
       }
 
       auto PlaneDetector = roofer::reconstruction::createPlaneDetector();
-      PlaneDetector->detect(points_roof);
+      auto PlaneDetectorCfg =
+          roofer::reconstruction::PlaneDetectorConfig();
+      PlaneDetectorCfg.metrics_plane_k = cfg.plane_detect_k;
+      PlaneDetectorCfg.metrics_plane_min_points = cfg.plane_detect_min_points;
+      PlaneDetectorCfg.metrics_plane_epsilon = cfg.plane_detect_epsilon;
+      PlaneDetectorCfg.metrics_plane_normal_threshold =
+          cfg.plane_detect_normal_angle;
+      PlaneDetector->detect(points_roof, PlaneDetectorCfg);
       if (PlaneDetector->roof_type == "no points" ||
           PlaneDetector->roof_type == "no planes") {
         throw rooferException(
@@ -221,29 +228,39 @@ namespace roofer {
       }
       auto PlaneDetector_ground = roofer::reconstruction::createPlaneDetector();
       if (!points_ground.empty()) {
-        PlaneDetector_ground->detect(points_ground);
+        PlaneDetector_ground->detect(points_ground, PlaneDetectorCfg);
       }
 
       auto AlphaShaper = roofer::reconstruction::createAlphaShaper();
-      AlphaShaper->compute(PlaneDetector->pts_per_roofplane);
+      auto AlphaShaperCfg = roofer::reconstruction::AlphaShaperConfig();
+      AlphaShaperCfg.thres_alpha = cfg.thres_alpha;
+      AlphaShaper->compute(PlaneDetector->pts_per_roofplane, AlphaShaperCfg);
       if (AlphaShaper->alpha_rings.size() == 0) {
         throw rooferException(
             "Pointcloud insufficient; unable to extract boundary lines");
       }
       auto AlphaShaper_ground = roofer::reconstruction::createAlphaShaper();
-      AlphaShaper_ground->compute(PlaneDetector_ground->pts_per_roofplane);
+      AlphaShaper_ground->compute(PlaneDetector_ground->pts_per_roofplane,
+                                  AlphaShaperCfg);
 
       auto LineDetector = roofer::reconstruction::createLineDetector();
+      auto LineDetectorCfg = roofer::reconstruction::LineDetectorConfig();
+      LineDetectorCfg.dist_thres = cfg.line_detect_epsilon;
       LineDetector->detect(AlphaShaper->alpha_rings, AlphaShaper->roofplane_ids,
-                           PlaneDetector->pts_per_roofplane);
+                           PlaneDetector->pts_per_roofplane, LineDetectorCfg);
 
       auto PlaneIntersector = roofer::reconstruction::createPlaneIntersector();
       PlaneIntersector->compute(PlaneDetector->pts_per_roofplane,
                                 PlaneDetector->plane_adjacencies);
 
       auto LineRegulariser = roofer::reconstruction::createLineRegulariser();
+      auto LineRegulariserCfg =
+          roofer::reconstruction::LineRegulariserConfig();
+      LineRegulariserCfg.dist_threshold = cfg.thres_reg_line_dist;
+      LineRegulariserCfg.extension = cfg.thres_reg_line_ext;
       LineRegulariser->compute(LineDetector->edge_segments,
-                               PlaneIntersector->segments);
+                               PlaneIntersector->segments,
+                               LineRegulariserCfg);
 
       auto SegmentRasteriser =
           roofer::reconstruction::createSegmentRasteriser();
