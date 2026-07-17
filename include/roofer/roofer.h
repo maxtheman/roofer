@@ -37,7 +37,48 @@
 #include <roofer/reconstruction/cdt_util.hpp>
 
 #include "CGAL/Polygon_with_holes_2.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <string_view>
 namespace roofer {
+
+  namespace detail {
+    class ReconstructionStageTrace {
+     public:
+      ReconstructionStageTrace()
+          : enabled_(std::getenv("ROOFER_STAGE_DIAGNOSTICS") != nullptr),
+            started_(Clock::now()),
+            previous_(started_) {}
+
+      void mark(std::string_view stage, std::string_view count_a_name = {},
+                size_t count_a = 0, std::string_view count_b_name = {},
+                size_t count_b = 0) {
+        if (!enabled_) return;
+        const auto now = Clock::now();
+        const auto elapsed = std::chrono::duration<double, std::milli>(
+                                 now - previous_)
+                                 .count();
+        const auto total =
+            std::chrono::duration<double, std::milli>(now - started_).count();
+        std::cerr << "ROOFER_STAGE stage=" << stage << " elapsed_ms=" << elapsed
+                  << " total_ms=" << total;
+        if (!count_a_name.empty())
+          std::cerr << " " << count_a_name << "=" << count_a;
+        if (!count_b_name.empty())
+          std::cerr << " " << count_b_name << "=" << count_b;
+        std::cerr << std::endl;
+        previous_ = now;
+      }
+
+     private:
+      using Clock = std::chrono::steady_clock;
+      bool enabled_;
+      Clock::time_point started_;
+      Clock::time_point previous_;
+    };
+  }  // namespace detail
 
   /**
    * @brief Configuration parameters for the roofer building
@@ -167,6 +208,7 @@ namespace roofer {
       const PointCollection& points_roof, const PointCollection& points_ground,
       Footprint& footprint, ReconstructionConfig cfg = ReconstructionConfig()) {
     try {
+      detail::ReconstructionStageTrace trace;
       // check if configuration is valid
       if (!cfg.is_valid()) {
         throw rooferException("Invalid roofer configuration.");
@@ -211,6 +253,7 @@ namespace roofer {
         elevation_provider = roofer::reconstruction::createElevationProvider(
             cfg.floor_elevation);
       }
+      trace.mark("elevation_provider");
 
       auto PlaneDetector = roofer::reconstruction::createPlaneDetector();
       auto PlaneDetectorCfg =
@@ -221,6 +264,9 @@ namespace roofer {
       PlaneDetectorCfg.metrics_plane_normal_threshold =
           cfg.plane_detect_normal_angle;
       PlaneDetector->detect(points_roof, PlaneDetectorCfg);
+      trace.mark("plane_detector_roof", "planes",
+                 PlaneDetector->pts_per_roofplane.size(), "points",
+                 points_roof.size());
       if (PlaneDetector->roof_type == "no points" ||
           PlaneDetector->roof_type == "no planes") {
         throw rooferException(
@@ -230,11 +276,16 @@ namespace roofer {
       if (!points_ground.empty()) {
         PlaneDetector_ground->detect(points_ground, PlaneDetectorCfg);
       }
+      trace.mark("plane_detector_ground", "planes",
+                 PlaneDetector_ground->pts_per_roofplane.size(), "points",
+                 points_ground.size());
 
       auto AlphaShaper = roofer::reconstruction::createAlphaShaper();
       auto AlphaShaperCfg = roofer::reconstruction::AlphaShaperConfig();
       AlphaShaperCfg.thres_alpha = cfg.thres_alpha;
       AlphaShaper->compute(PlaneDetector->pts_per_roofplane, AlphaShaperCfg);
+      trace.mark("alpha_shaper_roof", "rings", AlphaShaper->alpha_rings.size(),
+                 "triangles", AlphaShaper->alpha_triangles.size());
       if (AlphaShaper->alpha_rings.size() == 0) {
         throw rooferException(
             "Pointcloud insufficient; unable to extract boundary lines");
@@ -242,16 +293,23 @@ namespace roofer {
       auto AlphaShaper_ground = roofer::reconstruction::createAlphaShaper();
       AlphaShaper_ground->compute(PlaneDetector_ground->pts_per_roofplane,
                                   AlphaShaperCfg);
+      trace.mark("alpha_shaper_ground", "rings",
+                 AlphaShaper_ground->alpha_rings.size(), "triangles",
+                 AlphaShaper_ground->alpha_triangles.size());
 
       auto LineDetector = roofer::reconstruction::createLineDetector();
       auto LineDetectorCfg = roofer::reconstruction::LineDetectorConfig();
       LineDetectorCfg.dist_thres = cfg.line_detect_epsilon;
       LineDetector->detect(AlphaShaper->alpha_rings, AlphaShaper->roofplane_ids,
                            PlaneDetector->pts_per_roofplane, LineDetectorCfg);
+      trace.mark("line_detector", "segments",
+                 LineDetector->edge_segments.size());
 
       auto PlaneIntersector = roofer::reconstruction::createPlaneIntersector();
       PlaneIntersector->compute(PlaneDetector->pts_per_roofplane,
                                 PlaneDetector->plane_adjacencies);
+      trace.mark("plane_intersector", "segments",
+                 PlaneIntersector->segments.size());
 
       auto LineRegulariser = roofer::reconstruction::createLineRegulariser();
       auto LineRegulariserCfg =
@@ -261,6 +319,8 @@ namespace roofer {
       LineRegulariser->compute(LineDetector->edge_segments,
                                PlaneIntersector->segments,
                                LineRegulariserCfg);
+      trace.mark("line_regulariser", "segments",
+                 LineRegulariser->exact_regularised_edges.size());
 
       auto SegmentRasteriser =
           roofer::reconstruction::createSegmentRasteriser();
@@ -273,12 +333,16 @@ namespace roofer {
       SegmentRasteriser->compute(AlphaShaper->alpha_triangles,
                                  AlphaShaper_ground->alpha_triangles,
                                  SegmentRasterizerCfg);
+      trace.mark("segment_rasteriser");
 
       Arrangement_2 arrangement;
       auto ArrangementBuilder =
           roofer::reconstruction::createArrangementBuilder();
       ArrangementBuilder->compute(arrangement, linear_ring,
                                   LineRegulariser->exact_regularised_edges);
+      trace.mark("arrangement_builder", "vertices",
+                 arrangement.number_of_vertices(), "faces",
+                 arrangement.number_of_faces());
 
       auto ArrangementOptimiser =
           roofer::reconstruction::createArrangementOptimiser();
@@ -289,6 +353,9 @@ namespace roofer {
           {.data_multiplier = cfg.complexity_factor,
            .smoothness_multiplier = (1 - cfg.complexity_factor),
            .use_ground = cfg.clip_ground});
+      trace.mark("arrangement_optimiser", "vertices",
+                 arrangement.number_of_vertices(), "faces",
+                 arrangement.number_of_faces());
 
       auto ArrangementDissolver =
           roofer::reconstruction::createArrangementDissolver();
@@ -297,15 +364,24 @@ namespace roofer {
           {.dissolve_step_edges = cfg.lod == 13,
            .dissolve_all_interior = cfg.lod == 12,
            .step_height_threshold = cfg.lod13_step_height});
+      trace.mark("arrangement_dissolver", "vertices",
+                 arrangement.number_of_vertices(), "faces",
+                 arrangement.number_of_faces());
 
       auto ArrangementSnapper =
           roofer::reconstruction::createArrangementSnapper();
       ArrangementSnapper->compute(arrangement);
+      trace.mark("arrangement_snapper", "vertices",
+                 arrangement.number_of_vertices(), "faces",
+                 arrangement.number_of_faces());
 
       auto ArrangementExtruder =
           roofer::reconstruction::createArrangementExtruder();
       ArrangementExtruder->compute(arrangement, *elevation_provider,
                                    {.LoD2 = cfg.lod == 22});
+      trace.mark("arrangement_extruder", "meshes",
+                 ArrangementExtruder->meshes.size(), "faces",
+                 ArrangementExtruder->faces.size());
 
       return ArrangementExtruder->meshes;
 
