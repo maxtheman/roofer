@@ -22,6 +22,9 @@
 #include <roofer/reconstruction/ArrangementBase.hpp>
 #include <roofer/reconstruction/ArrangementExtruder.hpp>
 
+#include <algorithm>
+#include <limits>
+
 namespace roofer::reconstruction {
 
   // typedef CGAL::Cartesian<float>           AK;
@@ -40,33 +43,31 @@ namespace roofer::reconstruction {
   vec3f get_heights(std::vector<hf_pair>& vertex_column, Vertex_handle v,
                     Face_handle f_a, Face_handle f_b, float& h_a, float& h_b) {
     vec3f v_other;
-    float h_prev = -999999;
-    bool found_first = false;
+    bool found_a = false;
+    bool found_b = false;
     for (auto& [h, face] : vertex_column) {
       if (face == f_a) {
         h_a = h;
-        if (!found_first)
-          found_first = true;
-        else {
-          if (h == h_prev && v_other.size()) {
-            v_other.erase(v_other.end() - 1);
-          }
-          break;
-        }
+        found_a = true;
       } else if (face == f_b) {
         h_b = h;
-        if (!found_first)
-          found_first = true;
-        else {
-          if (h == h_prev && v_other.size()) {
-            v_other.erase(v_other.end() - 1);
-          }
-          break;
-        }
-      } else if (found_first) {
-        if (h != h_prev) v_other.push_back(v2p(v, h));
-      }  // else break;
-      h_prev = h;
+        found_b = true;
+      }
+    }
+    if (!found_a || !found_b) {
+      throw roofer::rooferException(
+          "ArrangementExtruder could not resolve both incident face heights");
+    }
+
+    const float lower = std::min(h_a, h_b);
+    const float upper = std::max(h_a, h_b);
+    float previous = std::numeric_limits<float>::quiet_NaN();
+    for (const auto& [h, face] : vertex_column) {
+      (void)face;
+      if (h > lower && h < upper && (v_other.empty() || h != previous)) {
+        v_other.push_back(v2p(v, h));
+        previous = h;
+      }
     }
     return v_other;
   }
